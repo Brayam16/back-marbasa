@@ -1,5 +1,5 @@
 function status(req, res) {
-  res.json({ status: 'ok', message: 'Backend Node.js de Marbasa funcionando', uptime: process.uptime() });
+  res.json({ status: 'ok', message: 'API de VALTOR disponible', uptime: process.uptime() });
 }
 
 function echo(req, res) {

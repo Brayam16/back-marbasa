@@ -2,13 +2,14 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/userModel');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'cambiame_por_un_secreto_mas_fuerte';
+const JWT_SECRET = process.env.JWT_SECRET;
 const jwtExpiry = '2h';
 
 async function register(req, res) {
-  const { name, email, password } = req.body;
+  const { name, email: rawEmail, password } = req.body ?? {};
+  const email = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
 
-  if (!name || !email || !password) {
+  if (typeof name !== 'string' || !name.trim() || !email || typeof password !== 'string' || !password) {
     return res.status(400).json({ error: 'Faltan datos requeridos' });
   }
 
@@ -21,20 +22,22 @@ async function register(req, res) {
   const newUser = new User({
     name,
     email,
-    password: hashedPassword
+    password: hashedPassword,
+    role: 'user'
   });
 
   await newUser.save();
 
   const token = jwt.sign({ userId: newUser._id.toString(), email: newUser.email }, JWT_SECRET, { expiresIn: jwtExpiry });
 
-  res.status(201).json({ user: { id: newUser._id, name: newUser.name, email: newUser.email }, token });
+  res.status(201).json({ user: { id: newUser._id, name: newUser.name, email: newUser.email, role: newUser.role }, token });
 }
 
 async function login(req, res) {
-  const { email, password } = req.body;
+  const { email: rawEmail, password } = req.body ?? {};
+  const email = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
 
-  if (!email || !password) {
+  if (!email || typeof password !== 'string' || !password) {
     return res.status(400).json({ error: 'Faltan datos requeridos' });
   }
 
@@ -50,7 +53,7 @@ async function login(req, res) {
 
   const token = jwt.sign({ userId: user._id.toString(), email: user.email }, JWT_SECRET, { expiresIn: jwtExpiry });
 
-  res.json({ user: { id: user._id, name: user.name, email: user.email }, token });
+  res.json({ user: { id: user._id, name: user.name, email: user.email, role: user.role || 'user' }, token });
 }
 
 module.exports = {

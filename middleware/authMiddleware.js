@@ -1,31 +1,42 @@
 const jwt = require('jsonwebtoken');
-const { findUserById } = require('../models/userModel');
+const mongoose = require('mongoose');
+const User = require('../models/userModel');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'cambiame_por_un_secreto_mas_fuerte';
-
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-
-  if (!token) {
-    return res.status(401).json({ error: 'Token no proporcionado' });
+async function authenticateToken(req, res, next) {
+  const match = /^Bearer ([^ ]+)$/i.exec(req.get('authorization') || '');
+  if (!match) {
+    return res.status(401).json({ error: 'Inicia sesión para continuar' });
   }
 
-  jwt.verify(token, JWT_SECRET, (err, payload) => {
-    if (err) {
-      return res.status(403).json({ error: 'Token inválido' });
-    }
+  let payload;
+  try {
+    payload = jwt.verify(match[1], process.env.JWT_SECRET, { algorithms: ['HS256'] });
+  } catch {
+    return res.status(401).json({ error: 'La sesión no es válida o ha expirado' });
+  }
 
-    const user = findUserById(payload.userId);
+  if (!mongoose.isObjectIdOrHexString(payload?.userId)) {
+    return res.status(401).json({ error: 'La sesión no es válida' });
+  }
+
+  try {
+    const user = await User.findById(payload.userId).select('name email role');
     if (!user) {
-      return res.status(404).json({ error: 'Usuario no encontrado' });
+      return res.status(401).json({ error: 'La cuenta ya no está disponible' });
     }
 
-    req.user = { id: user.id, email: user.email, name: user.name };
+    req.user = { id: user.id, name: user.name, email: user.email, role: user.role || 'user' };
     next();
-  });
+  } catch (error) {
+    next(error);
+  }
 }
 
-module.exports = {
-  authenticateToken
-};
+function requireAdmin(req, res, next) {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ error: 'Se requiere el rol de administrador' });
+  }
+  next();
+}
+
+module.exports = { authenticateToken, requireAdmin };
