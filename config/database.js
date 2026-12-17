@@ -8,9 +8,9 @@ function connectDb() {
   }
 
   return mongoose.connect(mongoUri, {
-    useNewUrlParser: true,
-    useUnifiedTopology: true
+    serverSelectionTimeoutMS: 10000
   });
 }
 
+connectDb.isReady = () => mongoose.connection.readyState === 1;
 module.exports = connectDb;
