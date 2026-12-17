@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js",
+    "dev": "node scripts/dev.js",
     "admin:grant": "node scripts/grant-admin.js"
   },
   "dependencies": {
