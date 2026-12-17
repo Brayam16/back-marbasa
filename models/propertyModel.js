@@ -12,6 +12,7 @@ const schema = new mongoose.Schema({
   price: { type: String, required: true, trim: true, maxlength: 80 },
   type: { type: String, required: true, trim: true, maxlength: 80 },
   status: { type: String, required: true, enum: operations },
+  agreementPdfKey: { type: String },
   imageKey: { type: String },
   image: { type: String, trim: true, maxlength: 2048 },
   description: { type: String, required: true, trim: true, maxlength: 5000 },

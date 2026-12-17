@@ -1,23 +1,23 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const multer = require('multer');
-const { storeImage, signImage, discardImage } = require('../config/propertyImages');
+const { storeImage, storePdf, signImage, signPdf, discardImage } = require('../config/propertyImages');
 const { Property, operations } = require('../models/propertyModel');
 const { authenticateToken, requireAdmin } = require('../middleware/authMiddleware');
 
 const router = express.Router();
-const uploadImage = multer({
+const uploadFiles = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 1, fieldSize: 24 * 1024 }
-}).single('imagen');
+  limits: { fileSize: 5 * 1024 * 1024, files: 2, fields: 1, fieldSize: 24 * 1024 }
+}).fields([{ name: 'imagen', maxCount: 1 }, { name: 'convenio', maxCount: 1 }]);
 
 function parseProperty(req, res, next) {
   if (!req.is('multipart/form-data')) return next();
 
-  uploadImage(req, res, error => {
+  uploadFiles(req, res, error => {
     if (error) {
       const message = error.code === 'LIMIT_FILE_SIZE'
-        ? 'La imagen debe pesar como máximo 5 MB'
+        ? 'Cada archivo debe pesar como máximo 5 MB'
         : 'No se pudo leer el archivo enviado';
       return res.status(400).json({ error: message });
     }
@@ -36,8 +36,8 @@ function handle(handler) {
 }
 
 function serialize(property) {
-  const { _id, __v, imageKey, ...fields } = property;
-  return { id: String(_id), ...fields, hasManagedImage: Boolean(imageKey) };
+  const { _id, __v, imageKey, agreementPdfKey, ...fields } = property;
+  return { id: String(_id), ...fields, hasManagedImage: Boolean(imageKey), hasManagedAgreement: Boolean(agreementPdfKey && fields.confidentialityAgreement) };
 }
 
 function readProperty(req, res, next) {
@@ -69,6 +69,10 @@ function validateProperty(req, res, next) {
       (bedrooms != null && !Number.isInteger(bedrooms)) ||
       (image != null && image !== '' && !isPublicUrl(image))) {
     return res.status(400).json({ error: 'Revisa los datos de la propiedad y la URL de imagen' });
+  }
+
+  if (req.files?.convenio?.length && (!confidentialityAgreement || req.body.publishAgreementPdf !== true)) {
+    return res.status(400).json({ error: 'Indica el folio y confirma la publicación del PDF' });
   }
 
   if (confidentialityAgreement != null &&
@@ -112,6 +116,16 @@ router.get('/:id/image', readProperty, handle(async (req, res) => {
   res.redirect(302, url);
 }));
 
+router.get('/:id/agreement', readProperty, handle(async (req, res) => {
+  const property = await Property.findById(req.params.id).select('agreementPdfKey confidentialityAgreement').lean();
+  if (!property?.agreementPdfKey || !property.confidentialityAgreement) {
+    return res.status(404).json({ error: 'Convenio no encontrado' });
+  }
+  const url = await signPdf(property.agreementPdfKey);
+  res.set('Cache-Control', 'no-store');
+  res.redirect(302, url);
+}));
+
 router.use(authenticateToken, requireAdmin);
 
 async function saveProperty(req, res) {
@@ -119,32 +133,45 @@ async function saveProperty(req, res) {
   const data = req.propertyData;
   await new Property(data).validate();
 
-  if (req.file) {
-    data.imageKey = await storeImage(req.file);
-    data.image = '';
-  }
-
+  const uploaded = [];
   try {
+    const image = req.files?.imagen?.[0];
+    const pdf = req.files?.convenio?.[0];
+    if (image) {
+      data.imageKey = await storeImage(image);
+      uploaded.push(['imageKey', data.imageKey]);
+      data.image = '';
+    }
+    if (pdf) {
+      data.agreementPdfKey = await storePdf(pdf);
+      uploaded.push(['agreementPdfKey', data.agreementPdfKey]);
+      data.confidentialityAgreement.publicDraftPdfUrl = '';
+    } else if (!data.confidentialityAgreement || data.confidentialityAgreement.publicDraftPdfUrl) {
+      data.agreementPdfKey = null;
+    }
+
     if (!id) {
       const property = await Property.create(data);
       return res.status(201).json(serialize(property.toObject()));
     }
 
-    // Read the exact record replaced by this update, even when updates overlap.
     const previous = await Property.findByIdAndUpdate(id, data, { runValidators: true }).lean();
     if (!previous) {
-      await discardImage(data.imageKey);
+      await Promise.all(uploaded.map(([, key]) => discardImage(key)));
       return res.status(404).json({ error: 'Propiedad no encontrada' });
     }
 
-    if (data.imageKey) await discardImage(previous.imageKey);
+    await Promise.all([
+      data.imageKey ? discardImage(previous.imageKey) : undefined,
+      data.agreementPdfKey !== undefined ? discardImage(previous.agreementPdfKey) : undefined
+    ]);
     return res.json(serialize({ ...previous, ...data }));
   } catch (error) {
-    if (data.imageKey) {
-      // A failed response can still follow a committed MongoDB write.
-      const referenced = await Property.exists({ imageKey: data.imageKey }).catch(() => true);
-      if (!referenced) await discardImage(data.imageKey);
-    }
+    // A failed response can still follow a committed MongoDB write.
+    await Promise.all(uploaded.map(async ([field, key]) => {
+      const referenced = await Property.exists({ [field]: key }).catch(() => true);
+      if (!referenced) await discardImage(key);
+    }));
     throw error;
   }
 }
@@ -155,7 +182,7 @@ router.put('/:id', readProperty, parseProperty, validateProperty, handle(savePro
 router.delete('/:id', readProperty, handle(async (req, res) => {
   const property = await Property.findByIdAndDelete(req.params.id);
   if (!property) return res.status(404).json({ error: 'Propiedad no encontrada' });
-  await discardImage(property.imageKey);
+  await Promise.all([discardImage(property.imageKey), discardImage(property.agreementPdfKey)]);
   res.sendStatus(204);
 }));
 

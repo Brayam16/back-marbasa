@@ -8,7 +8,7 @@ let client;
 
 function storage() {
   if (!bucket || !region) {
-    throw Object.assign(new Error('El almacenamiento de imágenes no está configurado'), { statusCode: 503 });
+    throw Object.assign(new Error('El almacenamiento de archivos no está configurado'), { statusCode: 503 });
   }
 
   if (!client) {
@@ -42,14 +42,31 @@ function imageFormat(buffer) {
 
 async function storeImage(file) {
   const { extension, contentType } = imageFormat(file.buffer);
+  return storeFile(file.buffer, extension, contentType);
+}
+
+async function storePdf(file) {
+  if (!/^%PDF-\d\.\d/.test(file.buffer.toString('ascii', 0, 8))) {
+    throw Object.assign(new Error('Selecciona un PDF válido'), { statusCode: 400 });
+  }
+  return storeFile(file.buffer, 'pdf', 'application/pdf');
+}
+
+async function storeFile(buffer, extension, contentType) {
   const key = `valtor/propiedades/${randomUUID()}.${extension}`;
   await storage().send(new PutObjectCommand({
     Bucket: bucket,
     Key: key,
-    Body: file.buffer,
+    Body: buffer,
     ContentType: contentType
   }));
   return key;
+}
+
+function signPdf(key) {
+  return getSignedUrl(storage(), new GetObjectCommand({
+    Bucket: bucket, Key: key, ResponseContentDisposition: 'attachment; filename="convenio-valtor.pdf"'
+  }), { expiresIn: 60 });
 }
 
 function signImage(key) {
@@ -61,8 +78,8 @@ async function discardImage(key) {
   try {
     await storage().send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
   } catch (error) {
-    console.error('No se pudo limpiar una imagen de VALTOR en S3:', error.name);
+    console.error('No se pudo limpiar un archivo de VALTOR en S3:', error.name);
   }
 }
 
-module.exports = { storeImage, signImage, discardImage };
+module.exports = { storeImage, storePdf, signImage, signPdf, discardImage };
